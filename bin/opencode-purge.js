@@ -22,8 +22,8 @@ const has = (name) => argv.includes(`--${name}`)
 
 configure({ deep: has("deep"), force: has("force") })
 
-function printApply() {
-  const results = runApply()
+async function printApply() {
+  const results = await runApply()
   const failed = results.filter((r) => !r.ok)
   console.log(`已应用 ${results.length - failed.length}/${results.length} 层 -> ${HOME}\n`)
   for (const r of results) {
@@ -31,7 +31,10 @@ function printApply() {
   }
   console.log(`\n${c.b("下一步")}：重开 opencode 会话（新会话才会加载插件与新系统提示词）。`)
   console.log(c.dim("注入段改动无需重启；policy.json 改动需要新会话。"))
-  if (failed.length) console.log(c.warn(`有 ${failed.length} 层失败，见上方 ✗ 行。`))
+  if (failed.length) {
+    console.log(c.warn(`有 ${failed.length} 层失败，见上方 ✗ 行。OpenCode 不会加载未通过校验的插件。`))
+    process.exitCode = 1
+  }
 }
 
 function printRevert() {
@@ -49,7 +52,7 @@ try {
 
     case "apply":
     case "a":
-      printApply()
+      await printApply()
       break
 
     case "revert":

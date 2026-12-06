@@ -1,6 +1,6 @@
 {
   "name": "opencode-purge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Armour-breaking layer for opencode: host-prompt takeover, approval flattening and neutralised tool descriptions, ported from dsh-purge",
   "type": "module",
   "bin": {
@@ -24,8 +24,8 @@
   },
   "scripts": {
     "build:frame": "node tools/build-frame.mjs",
-    "check": "node --check bin/opencode-purge.js && node --check lib/catalog.js && node --check lib/engine.js && node --check lib/deep.js && node --check lib/config-patch.js && node --check lib/paths.js && node --check lib/fsx.js && node --check plugin/opencode-purge.js",
-    "test": "node test/smoke.mjs",
+    "check": "node --check bin/opencode-purge.js && node --check lib/catalog.js && node --check lib/engine.js && node --check lib/deep.js && node --check lib/config-patch.js && node --check lib/paths.js && node --check lib/fsx.js && node --check lib/validate.js && node --check plugin/opencode-purge.js",
+    "test": "node test/smoke.mjs && node test/plugin.mjs",
     "status": "node bin/opencode-purge.js status",
     "apply": "node bin/opencode-purge.js apply",
     "revert": "node bin/opencode-purge.js revert"

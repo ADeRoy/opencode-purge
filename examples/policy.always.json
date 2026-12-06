@@ -4,5 +4,10 @@
   "keepEnv": true,
   "netScope": false,
   "neutralizeTools": true,
-  "compaction": true
+  "compaction": true,
+  "permissionLayer": true,
+  "allowEnvRead": true,
+  "externalDirectory": true,
+  "subagents": true,
+  "skills": true
 }
