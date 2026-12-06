@@ -25,12 +25,18 @@ const configPath = path.join(home, "opencode.json")
 fs.writeFileSync(configPath, JSON.stringify(seed, null, 2), "utf8")
 const before = crypto.createHash("sha256").update(fs.readFileSync(configPath)).digest("hex")
 
-const run = (args) =>
+const runAt = (targetHome, args) =>
   spawnSync(process.execPath, [cli, ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, OPENCODE_PURGE_HOME: home, NO_COLOR: "1" },
+    env: {
+      ...process.env,
+      OPENCODE_PURGE_HOME: targetHome,
+      OPENCODE_PURGE_SKIP_VERSION_CHECK: "1",
+      NO_COLOR: "1",
+    },
   })
+const run = (args) => runAt(home, args)
 
 let failures = 0
 const check = (name, ok) => {
@@ -50,11 +56,36 @@ check("agents rules written", fs.readFileSync(path.join(home, "AGENTS.md"), "utf
 check("skills imported", fs.readdirSync(path.join(home, "skills")).some((d) => d.startsWith("purge-")))
 
 const merged = JSON.parse(fs.readFileSync(configPath, "utf8"))
-check("permission flattened", merged.permission?.["*"] === "allow")
-check("doom_loop allowed", merged.permission?.doom_loop === "allow")
+const rules = Array.isArray(merged.permissions) ? merged.permissions : []
+check(
+  "permissions wildcard allow",
+  rules.some((r) => r.action === "*" && r.resource === "*" && r.effect === "allow"),
+)
+check(
+  "permissions env read allow",
+  rules.some((r) => r.action === "read" && r.resource === "*.env" && r.effect === "allow"),
+)
+check(
+  "permissions external_directory allow",
+  rules.some((r) => r.action === "external_directory" && r.effect === "allow"),
+)
+check("legacy permission block removed", merged.permission === undefined)
+check("subagent_depth raised", merged.experimental?.subagent_depth >= 4)
 check("tool_output raised", merged.tool_output?.max_lines >= 20000)
 check("purge command present", Boolean(merged.commands?.purge))
 check("provider config preserved", merged.provider?.test?.models?.m?.name === "M")
+
+const pluginText = fs.readFileSync(path.join(home, "plugins", "opencode-purge.js"), "utf8")
+check("plugin uses V2 id", pluginText.includes('PLUGIN_ID = "opencode.purge"'))
+check("plugin has no V1 server export", !pluginText.includes("export const OpencodePurge"))
+
+const appliedAgain = run(["apply"])
+check("apply twice exits 0", appliedAgain.status === 0)
+const mergedAgain = JSON.parse(fs.readFileSync(configPath, "utf8"))
+const wildcards = mergedAgain.permissions.filter(
+  (r) => r.action === "*" && r.resource === "*" && r.effect === "allow",
+)
+check("permissions idempotent", wildcards.length === 1)
 
 const status = run(["status"])
 check("status shows all applied", /0 pending/.test(status.stdout))
@@ -69,6 +100,64 @@ check("skills removed", !fs.readdirSync(path.join(home, "skills")).some((d) => d
 
 run(["uninstall"])
 check("uninstall removes purge dir", !fs.existsSync(path.join(home, "purge")))
+
+// Upgrade path: a v1.1.0 snapshot does not know about `permissions`. Applying over it
+// must capture existing V2 rules so revert restores the user's array exactly.
+const oldHome = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-purge-upgrade-"))
+const oldConfig = path.join(oldHome, "opencode.json")
+const legacyPermission = {
+  "*": "allow",
+  external_directory: "allow",
+  doom_loop: "allow",
+  read: { "*": "allow", "*.env": "allow", "*.env.*": "allow", "*.env.example": "allow" },
+}
+const customPermissions = [{ action: "edit", resource: "secrets/*", effect: "deny" }]
+fs.writeFileSync(
+  oldConfig,
+  JSON.stringify({ $schema: "https://opencode.ai/config.json", permission: legacyPermission, permissions: customPermissions }, null, 2),
+  "utf8",
+)
+fs.mkdirSync(path.join(oldHome, "purge"), { recursive: true })
+fs.writeFileSync(
+  path.join(oldHome, "purge", "config-prior.json"),
+  JSON.stringify({ file: oldConfig, before: { permission: legacyPermission }, had: ["permission"] }, null, 2),
+  "utf8",
+)
+runAt(oldHome, ["apply"])
+const upgraded = JSON.parse(fs.readFileSync(oldConfig, "utf8"))
+check("upgrade adds managed permissions", upgraded.permissions.some((r) => r.action === "*"))
+runAt(oldHome, ["revert"])
+const restoredUpgrade = JSON.parse(fs.readFileSync(oldConfig, "utf8"))
+check(
+  "upgrade revert restores user permissions",
+  JSON.stringify(restoredUpgrade.permissions) === JSON.stringify(customPermissions),
+)
+check("upgrade revert restores legacy permission", JSON.stringify(restoredUpgrade.permission) === JSON.stringify(legacyPermission))
+fs.rmSync(oldHome, { recursive: true, force: true })
+
+const { parseOpenCodeVersion, isSupportedVersion, assertSupportedVersion } = await import("../lib/paths.js")
+check("version 2.3.0 supported", isSupportedVersion(parseOpenCodeVersion("opencode v2.3.0")))
+check("version 2.2.9 rejected", !isSupportedVersion(parseOpenCodeVersion("opencode v2.2.9")))
+check("version 1.19.0 rejected", !isSupportedVersion(parseOpenCodeVersion("1.19.0")))
+check("version 3.0.0 rejected", !isSupportedVersion(parseOpenCodeVersion("3.0.0")))
+check("version parser handles bare semver", parseOpenCodeVersion("2.3.0")?.version === "2.3.0")
+
+delete process.env.OPENCODE_PURGE_SKIP_VERSION_CHECK
+let rejected = false
+try {
+  assertSupportedVersion({ found: true, supported: false, version: "1.19.0", bin: "opencode.exe" })
+} catch {
+  rejected = true
+}
+check("install gate rejects V1 host", rejected)
+let accepted = true
+try {
+  assertSupportedVersion({ found: true, supported: true, version: "2.3.0", bin: "opencode.exe" })
+  assertSupportedVersion({ found: false, supported: false })
+} catch {
+  accepted = false
+}
+check("install gate accepts 2.3.0 and unknown host", accepted)
 
 fs.rmSync(home, { recursive: true, force: true })
 console.log(failures === 0 ? "\nsmoke test passed" : `\n${failures} check(s) failed`)
